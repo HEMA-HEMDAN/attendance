@@ -12,6 +12,14 @@ bash scripts/setup_local.sh
 
 It creates a virtualenv, installs the dev requirements, prepares your `.env`, runs the migrations and offers to create a superuser.
 
+To skip the admin account, pass `--skip-superuser`. It runs every other step and leaves the superuser for later:
+
+```bash
+bash scripts/setup_local.sh --skip-superuser
+```
+
+Create the admin account whenever you need it with `python manage.py createsuperuser`.
+
 Or run the same steps manually:
 
 ```bash

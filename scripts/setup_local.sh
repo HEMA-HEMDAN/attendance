@@ -5,10 +5,42 @@
 # virtualenv -> dev requirements -> .env -> migrations -> superuser.
 #
 # Usage:
-#   bash scripts/setup_local.sh                  # full setup
-#   bash scripts/setup_local.sh --skip-superuser # skip the admin account prompt
+#   bash scripts/setup_local.sh                  # full setup, including an admin account
+#   bash scripts/setup_local.sh --skip-superuser # run everything except the admin account
 
 set -euo pipefail
+
+SKIP_SUPERUSER=0
+
+usage() {
+  cat <<'USAGE'
+Usage: bash scripts/setup_local.sh [options]
+
+Runs the README "Quick Start" steps: virtualenv, dev requirements, .env,
+migrations, and (unless skipped) an admin account.
+
+Options:
+  --skip-superuser  Do not create an admin account; run every other step.
+  -h, --help        Show this help and exit.
+USAGE
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --skip-superuser)
+      SKIP_SUPERUSER=1
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "Error: unknown option '$1'. Run with --help to see the supported options." >&2
+      exit 2
+      ;;
+  esac
+  shift
+done
 
 # Always run from the repository root (the parent of this script's directory).
 cd "$(dirname "$0")/.."
@@ -56,9 +88,12 @@ python manage.py makemigrations
 python manage.py migrate
 
 # 6. Superuser
-if [ "${1:-}" != "--skip-superuser" ]; then
+if [ "$SKIP_SUPERUSER" -eq 0 ]; then
   echo "Create an admin account (press Ctrl+C to skip):"
   python manage.py createsuperuser || true
+else
+  echo "Skipping the admin account (--skip-superuser)."
+  echo "Create one whenever you need it with: python manage.py createsuperuser"
 fi
 
 echo "=== Setup complete ==="

@@ -81,11 +81,12 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
     student_id = serializers.CharField(source='student.student_id', read_only=True)
     student_name = serializers.CharField(source='student.user.get_full_name', read_only=True)
     course_code = serializers.CharField(source='session.occurrence.course_offering.course.code', read_only=True)
+    course_name = serializers.CharField(source='session.occurrence.course_offering.course.name', read_only=True)
 
     class Meta:
         model = AttendanceRecord
         fields = [
-            'id', 'session_id', 'student_id', 'student_name', 'course_code',
+            'id', 'session_id', 'student_id', 'student_name', 'course_code', 'course_name',
             'status', 'verified_at', 'submitted_latitude', 'submitted_longitude',
             'location_accuracy_meters', 'distance_from_location_meters',
             'mock_location_detected', 'device_challenge_verified',

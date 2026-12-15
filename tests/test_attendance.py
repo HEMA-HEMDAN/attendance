@@ -215,3 +215,61 @@ class TestDuplicateAttendance:
                 signature_b64='x',
             )
         assert exc_info.value.code in ('DEVICE_NOT_AUTHORIZED', 'DUPLICATE_ATTENDANCE', 'ENROLLMENT_MISMATCH')
+
+
+@pytest.mark.django_db
+class TestStudentAttendanceHistory:
+    def test_history_includes_absences_for_matching_enrolled_sessions(self, client):
+        organization = OrganizationFactory()
+        student = StudentFactory(user__organization=organization)
+        offering = CourseOfferingFactory(course__organization=organization)
+        group = GroupFactory(course_offering=offering)
+        StudentEnrollmentFactory(
+            student=student,
+            course_offering=offering,
+            group=group,
+        )
+
+        def create_session(session_group, status, starts_at):
+            schedule = ScheduleFactory(
+                course_offering=offering,
+                group=session_group,
+                session_type='LAB',
+            )
+            occurrence = SessionOccurrenceFactory(
+                schedule=schedule,
+                course_offering=offering,
+                group=session_group,
+                session_type='LAB',
+            )
+            return AttendanceSessionFactory(
+                occurrence=occurrence,
+                organization=organization,
+                status=status,
+                starts_at=starts_at,
+                expires_at=starts_at + timedelta(hours=1),
+            )
+
+        now = timezone.now()
+        attended_session = create_session(group, SessionStatus.CLOSED, now - timedelta(days=2))
+        AttendanceRecord.objects.create(
+            session=attended_session,
+            student=student,
+            status='PRESENT',
+        )
+        absent_session = create_session(group, SessionStatus.CLOSED, now - timedelta(days=1))
+        create_session(group, SessionStatus.ACTIVE, now)
+        other_group = GroupFactory(course_offering=offering)
+        create_session(other_group, SessionStatus.CLOSED, now - timedelta(hours=12))
+
+        client.force_authenticate(user=student.user)
+        response = client.get('/api/v1/attendance/history/')
+
+        assert response.status_code == 200
+        results = response.data['results']
+        assert [(row['session_id'], row['status']) for row in results] == [
+            (absent_session.id, 'ABSENT'),
+            (attended_session.id, 'PRESENT'),
+        ]
+        assert results[0]['course_name'] == offering.course.name
+        assert results[0]['course_code'] == offering.course.code

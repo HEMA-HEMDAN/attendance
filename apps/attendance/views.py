@@ -6,7 +6,7 @@ import logging
 import csv
 from django.utils import timezone
 from django.http import HttpResponse
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from rest_framework import generics, status, filters
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
@@ -422,6 +422,7 @@ class StudentAttendanceHistoryView(generics.ListAPIView):
     """Student views their own attendance history."""
     permission_classes = [IsStudent]
     serializer_class = AttendanceRecordSerializer
+    pagination_class = FlexiblePageNumberPagination
 
     def get_queryset(self):
         student = getattr(self.request.user, 'student_profile', None)
@@ -430,6 +431,73 @@ class StudentAttendanceHistoryView(generics.ListAPIView):
         return AttendanceRecord.objects.filter(
             student=student
         ).select_related('session__occurrence__course_offering__course').order_by('-verified_at')
+
+    def list(self, request, *args, **kwargs):
+        student = getattr(request.user, 'student_profile', None)
+        auto_close_expired_sessions(organization=request.user.organization)
+        records = list(self.get_queryset())
+        serialized_records = self.get_serializer(records, many=True).data
+        history = [
+            (record.verified_at, dict(serialized))
+            for record, serialized in zip(records, serialized_records)
+        ]
+
+        if student:
+            from apps.students.models import StudentEnrollment
+
+            offering_ids = StudentEnrollment.objects.filter(
+                student=student,
+            ).values_list('course_offering_id', flat=True)
+            group_ids = StudentEnrollment.objects.filter(
+                student=student,
+                group__isnull=False,
+            ).values_list('group_id', flat=True)
+            student_records = AttendanceRecord.objects.filter(
+                session_id=OuterRef('pk'),
+                student=student,
+            )
+            absent_sessions = AttendanceSession.objects.filter(
+                organization=student.organization,
+                status__in=[SessionStatus.CLOSED, SessionStatus.EXPIRED],
+                occurrence__course_offering_id__in=offering_ids,
+            ).filter(
+                Q(occurrence__group__isnull=True) |
+                Q(occurrence__group_id__in=group_ids)
+            ).annotate(
+                has_attendance=Exists(student_records),
+            ).filter(
+                has_attendance=False,
+            ).select_related(
+                'occurrence__course_offering__course',
+            )
+
+            for session in absent_sessions:
+                occurrence = session.occurrence
+                history.append((
+                    session.starts_at,
+                    {
+                        'id': -session.id,
+                        'session_id': session.id,
+                        'student_id': student.student_id,
+                        'student_name': student.user.get_full_name(),
+                        'course_code': occurrence.course_offering.course.code,
+                        'course_name': occurrence.course_offering.course.name,
+                        'status': 'ABSENT',
+                        'verified_at': session.starts_at,
+                        'submitted_latitude': None,
+                        'submitted_longitude': None,
+                        'location_accuracy_meters': None,
+                        'distance_from_location_meters': None,
+                        'mock_location_detected': False,
+                        'device_challenge_verified': False,
+                    },
+                ))
+
+        history.sort(key=lambda item: item[0], reverse=True)
+        page = self.paginate_queryset([item for _, item in history])
+        if page is not None:
+            return self.get_paginated_response(page)
+        return Response([item for _, item in history])
 
 
 class SessionListCreateView(generics.ListAPIView):
